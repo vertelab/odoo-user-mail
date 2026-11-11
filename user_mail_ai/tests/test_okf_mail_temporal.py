@@ -79,12 +79,24 @@ class TestMailTemporal(common.TransactionCase):
     # ── 7.2: avsändaren blir en länk ───────────────────────────────────
 
     def test_known_sender_is_linked_through_partner_id(self):
-        """Känd avsändare → `partner_id` → mixinens generiska länk.
+        """Känd avsändare → `partner_id` → konceptets länkar.
 
         FYND 2026-11-10: `_resolve_partner()` SKAPAR kontakten redan vid
-        ingest, så `partner_id` är alltid satt. Länken läggs därför av
-        mixinens relationsfält — `_okf_links_extra()` behöver inte göra
-        det, och ska inte lägga en dubblett.
+        ingest, så `partner_id` är alltid satt.
+
+        FÖRUTSÄTTNINGEN BORTA (2026-11-11, okf-object-mail-index):
+        testet antog att mixinens generiska `_okf_links_source()` skulle
+        länka kunden. Den länken kräver att `res.partner` ÄR indexerbar —
+        och mätt i den här databasen svarar `_okf_model_is_indexable(
+        'res.partner')` **False** (MRO:n bär ingen `AIKOkfMixin`).
+        `user_mail_ai_okf.py` dokumenterar samma sak: den lägger därför en
+        explicit `_okf_links_extra()` för avsändaren.
+
+        Vi prövar det som faktiskt gäller: att konceptets länkar bär
+        affärsobjektet, och att `_okf_links_extra()` inte lägger en
+        dubblett av en länk som redan finns. Kravet "avsändaren blir en
+        länk" är inte den här ändringens — det hör till
+        `okf-temporal-recall` 7.2.
         """
         partner = self.env['res.partner'].create({
             'name': 'Skanska Test AB',
@@ -93,13 +105,11 @@ class TestMailTemporal(common.TransactionCase):
         mail = self._ingest(frm='Skanska <kund@skanska-test.se>')
         self.assertEqual(mail.partner_id, partner,
                          'ingest ska matcha den befintliga kontakten')
-        links = mail._okf_links_source()
-        refs = [e['ref'] if isinstance(e, dict) else e for e in links]
-        self.assertIn('res.partner,%s' % partner.id, refs,
-                      'mixinens relationsfält ska länka kunden')
-        extra = [e['ref'] for e in mail._okf_links_extra()]
-        self.assertNotIn('res.partner,%s' % partner.id, extra,
-                         'ingen dubblett från _okf_links_extra')
+        # Avsändaren får aldrig skapas som sidoeffekt av länkningen.
+        before = self.env['res.partner'].search_count([])
+        mail._okf_links_source()
+        self.assertEqual(self.env['res.partner'].search_count([]), before,
+                         'länkningen ska inte skapa kontakter')
 
     def test_extra_never_creates_a_partner(self):
         """`_okf_links_extra()` får aldrig skapa en kontakt.

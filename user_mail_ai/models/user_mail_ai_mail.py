@@ -338,6 +338,22 @@ class UserMailAiMail(models.Model):
         """
         if not message or message.message_type != 'email':
             return False
+        # LOOP-SKYDD (okf-object-mail-index D5): metoden kan anropas direkt
+        # (tester, framtida bryggor), inte bara via `_maybe_ingest()`. Utan
+        # den här kontrollen blev vårt eget svar ett ärende — och
+        # `reply_needed` är True som default, så svaret födde ett nytt
+        # svarsförslag: en oändlig kedja.
+        #
+        # `_maybe_ingest()` har samma kontroll; den här är det oberoende
+        # lagret som gör skyddet till en egenskap hos metoden, inte hos
+        # anroparen.
+        if self.env.context.get('user_mail_ai_no_ingest'):
+            return False
+        if message.author_id:
+            internal = self.env['res.users'].search(
+                [('partner_id', '=', message.author_id.id)], limit=1)
+            if internal:
+                return False
         msg_id = message.message_id or 'msg:%s' % message.id
         existing = self.search([
             ('user_id', 'in', self.env['res.users'].search([]).ids),
@@ -450,13 +466,44 @@ class UserMailAiMail(models.Model):
 
     @api.model
     def _process_new_for_user(self, user):
-        """Klassificera nya records → dispatch → nudge (rate-limited)."""
+        """Klassificera nya records → dispatch → nudge (rate-limited).
+
+        Efterbearbetningen är åldersgrindad (`_dispatch_is_stale`): mail
+        äldre än `user_mail_ai.dispatch_max_age_days` klassificeras men
+        ÅTGÄRDAS inte. Utan grinden replayade en återstartad poller åtta
+        månaders automation mot verkligheten — kalenderhändelser, IMAP-
+        flyttar och svarsutkast för mail som redan är historia.
+        """
         records = self.search([
             ('user_id', '=', user.id), ('status', '=', 'new')])
         nudges = []
         max_drafts = self._max_drafts_per_cycle()
         drafted = 0
+        stale = 0
         for rec in records:
+            # Gammalt mail: INGEN LLM-klassificering, ingen efterbearbetning.
+            #
+            # Grinden låg först efter `_classify()`, vilket gjorde att ett
+            # mail från maj ändå kostade ett LLM-anrop för att få en
+            # kategori ingen agerar på. Det var hela poängen med
+            # åldersgrinden: 7 809 historiska mail × ~1 450 tokens = ren
+            # slöseri. De ska vara SÖKBARA, inte kategoriserade.
+            #
+            # `status='processed'` (inte 'classified') gör att
+            # OKF-indexeraren plockar upp dem — se `_OKF_READY_STATUSES`
+            # i user_mail_ai_okf.py. `category` lämnas tom; brusfiltrets
+            # `category == 'newsletter'`-regel hoppar då inte över dem i
+            # förtid, vilket är rätt: vi VET inte att de är nyhetsbrev.
+            if rec._dispatch_is_stale():
+                rec.write({
+                    'status': 'processed',
+                    'notes': (rec.notes + '\n' if rec.notes else '') +
+                             'Endast indexerad: äldre än %s dagar, '
+                             'ingen klassificering.'
+                             % rec._dispatch_max_age_days(),
+                })
+                stale += 1
+                continue
             rec._classify()
             if rec.status != 'classified':
                 continue
@@ -500,6 +547,11 @@ class UserMailAiMail(models.Model):
                 nudges.append(rec)
         if nudges:
             self._nudge_user(user, nudges)
+        if stale:
+            _logger.info(
+                'Mail dispatch: %d av %d mail var äldre än %s dagar — '
+                'klassificerade men ej åtgärdade.',
+                stale, len(records), self._dispatch_max_age_days())
         return len(records)
 
     @api.model
@@ -528,6 +580,57 @@ class UserMailAiMail(models.Model):
             return float(param)
         except Exception:
             return 7.0
+
+    # ── Åldersgrind för efterbearbetning ─────────────────────────────
+
+    @api.model
+    def _dispatch_max_age_days(self):
+        """Hur gamla mail som får gå genom den FULLA efterbearbetningen.
+
+        VARFÖR (2026-11-11): IMAP-pollern låg nere 25 okt–11 nov. När den
+        startades igen låg 8 215 obearbetade mail i INBOX — varav 7 809
+        hade anlänt före 25 okt, alltså månader gamla. Den ursprungliga
+        koden körde HELA efterbearbetningen på varje klassificerat mail,
+        oavsett ålder: `_handle_teams_invite` skapade kalenderhändelser av
+        åtta månader gamla mötesinbjudningar, `_maybe_move_newsletter`
+        flyttade mail i den verkliga brevlådan, och `_try_handoff` startade
+        specialist-coworkers på döda ärenden.
+
+        Ett mail från maj har inget åtgärdsbehov kvar — det är
+        referensmaterial. Det ska klassificeras och indexeras, aldrig
+        ageras på.
+
+        Returnerar antal dagar, eller None = ingen grind (bearbeta allt).
+        `0` stänger av grinden helt (allt är "gammalt" ⇒ bara klassificera).
+        """
+        raw = self.env['ir.config_parameter'].sudo().get_param(
+            'user_mail_ai.dispatch_max_age_days', '14')
+        if raw in ('', 'none', 'None', False):
+            return None
+        try:
+            days = int(raw)
+        except (TypeError, ValueError):
+            return 14
+        return max(0, days)
+
+    def _dispatch_is_stale(self):
+        """True när mailet är för gammalt för att ÅTGÄRDAS på.
+
+        Bara efterbearbetningen grindas. Klassificering och OKF-indexering
+        körs alltid — de är läsoperationer som gör historiken sökbar.
+
+        Mail utan `received_at` behandlas som färska: att gissa "gammalt"
+        vore att tyst hoppa över något som kan kräva svar.
+        """
+        self.ensure_one()
+        max_age = self._dispatch_max_age_days()
+        if max_age is None:
+            return False
+        if not self.received_at:
+            return False
+        from datetime import timedelta
+        cutoff = fields.Datetime.now() - timedelta(days=max_age)
+        return self.received_at < cutoff
 
     # ── Klassificering ───────────────────────────────────────────────
 
@@ -1769,13 +1872,42 @@ class UserMailAiMail(models.Model):
                     reply_text = ''
         if not reply_text:
             return False
+
+        # ── ATTRIBUTION (okf-object-mail-index D5) ──────────────────
+        # `with_user(self.user_id)` BEHÅLLS — det är vad som ger access
+        # till objektet, och access styrs av kontexten, inte av author.
+        # Men `author_id` sätts UTTRYCKLIGEN till assistenten: Odoos
+        # `_message_compute_author()` faller annars tillbaka på
+        # `self.env.user.partner_id`, alltså mailens ÄGARE.
+        #
+        # Utan detta stod AI:ns formuleringar som människans egna ord i
+        # chatter — och frågan "vem sa att vi skulle rotera nyckeln?"
+        # besvarades med ett namn på någon som aldrig sagt det. Det är
+        # värre än att AI-text ligger i indexet.
+        coworker = self._assistant()
+        partner = coworker._ensure_partner() if coworker else None
+        if not partner:
+            # Ingen tyst fallback till ägaren: då vore attributionen fel
+            # igen, och felet skulle vara osynligt.
+            _logger.warning(
+                'Reply in thread for mail %s skipped: assistant has no '
+                'partner — refusing to attribute AI text to the owner.',
+                self.id)
+            return False
+
         obj = self.env[self.object_model].browse(self.object_res_id)
-        obj.with_user(self.user_id).message_post(
+        obj.with_user(self.user_id).with_context(
+            # Loop-skyddet blir OBEROENDE av avsändaren (D5). Att förlita sig
+            # på "är avsändaren intern?" var att använda ett filter som råkar
+            # fungera — det slutar göra det när attributionen ändras.
+            user_mail_ai_no_ingest=True,
+        ).message_post(
             body='<p>%s</p>' % reply_text.replace('\n', '<br/>'),
             subject='Re: %s' % (self.subject or ''),
             parent_id=self.raw_message_id.id,
             message_type='comment',
             subtype_xmlid='mail.mt_comment',
+            author_id=partner.id,
         )
         self.write({'status': 'processed', 'reply_needed': False,
                     'awaiting_reply': True,
