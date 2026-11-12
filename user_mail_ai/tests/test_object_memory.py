@@ -72,6 +72,8 @@ class TestMailMessageSelection(TransactionCase):
             'login': 'kollegen-urval@example.com',
             'email': 'kollegen-urval@example.com',
             'groups_id': [(6, 0, [self.env.ref('base.group_user').id])],
+            'company_id': self.env.company.id,
+            'company_ids': [(6, 0, [self.env.company.id])],
         })
         rec = self._msg(
             suffix='t4', author_id=colleague.partner_id.id)

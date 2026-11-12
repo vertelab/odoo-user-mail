@@ -163,6 +163,8 @@ class TestUserMailAiInteraction(TransactionCase):
             'name': 'Kollegen', 'login': 'kollegen-loop@example.com',
             'email': 'kollegen-loop@example.com',
             'groups_id': [(6, 0, [self.env.ref('base.group_user').id])],
+            'company_id': self.env.company.id,
+            'company_ids': [(6, 0, [self.env.company.id])],
         })
         msg = self.env['mail.message'].create({
             'model': 'project.task', 'res_id': task.id,
