@@ -449,3 +449,63 @@ class TestMailBodySource(TransactionCase):
         second = rec._okf_summary_source()
         self.assertEqual(first, second)
         self.assertIn('Faktura 123', first)
+
+
+class TestMachineSender(TransactionCase):
+    """Maskinavsändare blir aldrig företagsminne.
+
+    MÄTT I DRIFT 2026-11-12: de två FÖRSTA koncepten som den nya
+    indexeringen producerade var cron-rapporter från `root@vertel.se`.
+    Filtret fångade dem inte — de är `message_type='email'`, har icke-intern
+    subtype och sitter på ett `crm.lead`. Alla tre villkoren var sanna.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.MailMessage = self.env['mail.message']
+        self.task = self.env['project.task'].create({
+            'name': 'Maskintest', 'user_ids': [(6, 0, [self.env.user.id])]})
+
+    def _msg(self, email_from, suffix):
+        return self.MailMessage.create({
+            'model': 'project.task', 'res_id': self.task.id,
+            'message_id': '<maskin-%s@example.com>' % suffix,
+            'email_from': email_from,
+            'subject': 'Rapport',
+            'body': '<p>Innehåll</p>',
+            'message_type': 'email',
+        })
+
+    def test_cron_report_is_not_indexable(self):
+        rec = self._msg('root@vertel.se', 'cron')
+        self.assertFalse(rec._is_indexable())
+        self.assertFalse(rec.okf_dirty, 'cron-rapport får inte köas')
+
+    def test_cron_author_name_is_detected(self):
+        rec = self._msg(
+            '"Cron <root@ocean1> run-parts" <root@vertel.se>', 'cron2')
+        self.assertFalse(rec._is_indexable())
+
+    def test_dmarc_aggregate_is_not_indexable(self):
+        rec = self._msg('dmarcreport@microsoft.com', 'dmarc')
+        self.assertFalse(rec._is_indexable())
+
+    def test_business_noreply_is_still_indexable(self):
+        """`noreply@e-avrop.com` är en upphandlingstjänst, inte en maskin.
+
+        Mätt: 26 opportunities i drift. Att avvisa den på namnet hade
+        tystat en riktig kund.
+        """
+        rec = self._msg('"e-Avrop" <noreply@e-avrop.com>', 'avrop')
+        self.assertTrue(rec._is_indexable())
+        self.assertTrue(rec.okf_dirty)
+
+    def test_notifications_from_customer_is_indexable(self):
+        rec = self._msg(
+            '"Peter Falk" <notifications@cavarosawine.se>', 'notif')
+        self.assertTrue(rec._is_indexable())
+
+    def test_net_rejects_machine_sender(self):
+        rec = self._msg('root@vertel.se', 'net')
+        self.assertEqual(rec._okf_skip_reason(),
+                         'maskinavsändare root@vertel.se')

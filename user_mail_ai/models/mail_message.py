@@ -64,6 +64,73 @@ _NON_KNOWLEDGE_TYPES = frozenset((
     'notification', 'auto_comment', 'user_notification', 'email_outgoing',
 ))
 
+#: Lokala adresser som bara en maskin skickar ifrån. En cron-rapport från
+#: `root@` är systemets eget liv — den blir ett `crm.lead`, ett
+#: `mail.message` och, sedan `okf-object-mail-index`, ett koncept.
+#:
+#: MÄTT I DRIFT 2026-11-12: 82 `mail.message` från `root@vertel.se` hade
+#: skapat 1 358 `crm.lead` — och de två FÖRSTA koncepten som den nya
+#: indexeringen producerade var just cron-rapporter. Filtret fångade dem
+#: inte: de är `message_type='email'`, har icke-intern subtype och sitter på
+#: ett affärsobjekt. Alla tre villkoren var sanna. Det som saknades var att
+#: avsändaren inte är en människa.
+#:
+#: VARFÖR INTE "innehåller 'noreply'": `noreply@e-avrop.com` är en riktig
+#: affärskontakt — upphandlingstjänsten har skapat 26 opportunities i den här
+#: databasen. Att avvisa den på namnet hade tystat en kund. Listan nedrar
+#: därför LOKALA maskinadresser (RFC 2142), inte ordet "noreply".
+_MACHINE_LOCALPARTS = frozenset((
+    'root', 'postmaster', 'mailer-daemon', 'mailer_daemon', 'daemon',
+    'cron', 'nobody', 'www-data', 'apache', 'nginx',
+))
+
+#: Domäner vars avsändare är rapporter om systemet, inte korrespondens.
+#: `dmarcreport@microsoft.com` / `noreply-dmarc-support@google.com` är
+#: automatiska aggregeringar — de bär ingen affär.
+_MACHINE_DOMAINS = frozenset((
+    'dmarc', 'google.com',
+))
+
+#: Lokaldelar som INTE gör avsändaren till en maskin, även om de ser ut
+#: som `noreply`. Affärssystem skickar från dessa och de är riktiga kunder.
+_NOT_MACHINE_LOCALPARTS = frozenset((
+    'noreply', 'no-reply', 'donotreply', 'do-not-reply', 'notifications',
+    'notification', 'info', 'support', 'sales', 'kontakt',
+))
+
+
+def _is_machine_sender(email_from):
+    """Skickades det här mailet av en maskin, inte en människa?
+
+    Tre signaler, alla smala med flit:
+
+      1. Lokaldelen är en RFC 2142-rolladress för drift (`root`, `cron`).
+      2. Avsändarnamnet är en cron-kommandorad (`Cron <root@host> …`).
+      3. Domänen är en DMARC-aggregering.
+
+    `noreply@<kund>` räknas INTE som maskin: en upphandlingstjänst skickar
+    från `noreply@` och är en riktig affärskontakt (mätt: 26 opportunities).
+    Att avvisa den vore att tysta en kund för att adressen ser teknisk ut.
+
+    Returnerar `(True, orsak)` eller `(False, None)`.
+    """
+    raw = (email_from or '').strip().lower()
+    if not raw:
+        return False, None
+    # `"Namn" <adress>` → adress
+    addr = raw.rsplit('<', 1)[-1].rstrip('>') if '<' in raw else raw
+    addr = addr.strip()
+    local, _, domain = addr.partition('@')
+
+    if local in _MACHINE_LOCALPARTS:
+        return True, 'maskinavsändare %s' % addr
+    if 'cron <' in raw or raw.startswith('cron <'):
+        return True, 'cron-rapport'
+    if local not in _NOT_MACHINE_LOCALPARTS:
+        if domain in _MACHINE_DOMAINS or 'dmarc' in local or 'dmarc' in domain:
+            return True, 'DMARC-aggregering'
+    return False, None
+
 
 def _okf_message_type_is_email(message_type):
     """Bara inkommande e-post är kunskap. Utgående och notiser är brus."""
@@ -161,7 +228,8 @@ class MailMessageAI(models.Model):
 
         Accepterar interna avsändare och kommentarer: svaret hör till
         samtalet. Avvisar systemets eget liv — tracking, ack-mekanik,
-        per-mottagar-notiser, massutskick, och chatter på tekniska modeller.
+        per-mottagar-notiser, massutskick, chatter på tekniska modeller, och
+        mail som en maskin skickade (cron-rapporter, DMARC-aggregeringar).
         """
         self.ensure_one()
         if not self.model or not self.res_id:
@@ -173,6 +241,8 @@ class MailMessageAI(models.Model):
         if self.env.context.get('user_mail_ai_no_ingest'):
             return False
         if self._is_assistant_authored():
+            return False
+        if _is_machine_sender(self.email_from)[0]:
             return False
         if self.model not in self._okf_business_models():
             return False
@@ -358,6 +428,9 @@ class MailMessageAI(models.Model):
             return 'teknisk modell %s' % self.model
         if self._is_assistant_authored():
             return 'AI-skrivet'
+        machine, why = _is_machine_sender(self.email_from)
+        if machine:
+            return why
         if not (self.body or '').strip() and not (self.subject or '').strip():
             return 'tomt mail'
         return None
