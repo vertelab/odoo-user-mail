@@ -149,10 +149,27 @@ class TestUserMailAiInteraction(TransactionCase):
 
     def test_ingest_skips_internal_author(self):
         # Avsändare = intern användare → ingen triage (loop-skydd)
+        #
+        # RÄTTAT 2026-11-11: `res_id: 1` pekade på en borttagen uppgift.
+        # Odoo cores `_get_reply_to` slår upp objektet och kastade
+        # MissingError innan testet nådde sitt eget påstående.
+        task = self.env['project.task'].create({
+            'name': 'Loop-skydd', 'user_ids': [(6, 0, [self.user.id])]})
+        # Avsändaren måste vara en RIKTIG intern användare. Mätt
+        # 2026-11-11: `self.user.partner_id` har ingen aktiv
+        # `res.users`-rad i testdatabasen, så kontrollen kunde aldrig slå
+        # till och testet prövade ingenting.
+        colleague = self.env['res.users'].create({
+            'name': 'Kollegen', 'login': 'kollegen-loop@example.com',
+            'email': 'kollegen-loop@example.com',
+            'groups_id': [(6, 0, [self.env.ref('base.group_user').id])],
+            'company_id': self.env.company.id,
+            'company_ids': [(6, 0, [self.env.company.id])],
+        })
         msg = self.env['mail.message'].create({
-            'model': 'project.task', 'res_id': 1,
+            'model': 'project.task', 'res_id': task.id,
             'message_id': '<internal-1@example.com>',
-            'author_id': self.user.partner_id.id,
+            'author_id': colleague.partner_id.id,
             'body': '<p>Vårt eget svar</p>',
             'message_type': 'email',
         })

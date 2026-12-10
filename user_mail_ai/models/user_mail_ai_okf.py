@@ -184,13 +184,26 @@ class UserMailAiMailOkf(models.Model):
         if self.category == 'newsletter':
             return 'nyhetsbrev'
         if self.status not in _OKF_READY_STATUSES:
-            # Oklassificerat — BEHÅLL flaggan. Returnera None så att
-            # indexeraren försöker igen efter klassificering. (En tom
-            # kropp hade också behållit flaggan, men vi är explicita.)
+            # Oklassificerat — ingen orsak att avföra; posten är bara inte
+            # mogen. `_okf_is_ready()` svarar på det (se nedan), och
+            # indexeraren behåller flaggan tills klassificeringen satt
+            # kategori. Att returnera en orsak här vore fel — den betyder
+            # "avför för alltid".
             return None
         if not self._get_body_text().strip() and not self.subject:
             return 'tomt mail'
         return None
+
+    def _okf_is_ready(self):
+        """Mogen att indexeras först när klassificeringen satt kategori.
+
+        FYND 2026-11-05: `_okf_skip_reason()` returnerade `None` för ett
+        oklassificerat mail, med kommentaren "behåll flaggan" — men `None`
+        betyder INDEXERA i kontraktet. Mailet indexerades alltså direkt,
+        och kön tömdes innan triagen hunnit sätta kategori. Mätt på luke18:
+        tre ingesterade mail (status='new') blev koncept.
+        """
+        return self.status in _OKF_READY_STATUSES
 
     # ==================================================================
     # .eml-bilagan — bevaras genom versioneringen
