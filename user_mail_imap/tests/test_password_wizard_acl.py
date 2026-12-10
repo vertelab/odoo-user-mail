@@ -26,12 +26,16 @@ class TestPasswordWizardAcl(TransactionCase):
             'email': 'wizard.member@example.com',
             'groups_id': [(6, 0, [cls.env.ref('base.group_user').id,
                                   cls.group.id])],
+            'company_id': cls.env.company.id,
+            'company_ids': [(6, 0, [cls.env.company.id])],
         })
         cls.outsider = Users.create({
             'name': 'Wizard Outsider',
             'login': 'wizard.outsider@example.com',
             'email': 'wizard.outsider@example.com',
             'groups_id': [(6, 0, [cls.env.ref('base.group_user').id])],
+            'company_id': cls.env.company.id,
+            'company_ids': [(6, 0, [cls.env.company.id])],
         })
 
     def test_acl_row_exists_for_the_group(self):

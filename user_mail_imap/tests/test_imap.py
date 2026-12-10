@@ -28,6 +28,8 @@ class TestImap(TransactionCase):
             'name': 'Test User',
             'login': 'test@example.com',
             'password': 'createpass',
+            'company_id': self.env.company.id,
+            'company_ids': [(6, 0, [self.env.company.id])],
         })
         self.assertTrue(user.imap_password, "imap_password should be set on create")
         decrypted = user._decrypt_imap_pw()
@@ -1029,6 +1031,8 @@ class TestImap(TransactionCase):
             'name': 'Poll Health User',
             'login': 'poll-health@vertel.se',
             'password': 'x',
+            'company_id': self.env.company.id,
+            'company_ids': [(6, 0, [self.env.company.id])],
         })
         user.imap_password = user._encrypt_imap_pw('x')
         self.env.flush_all()
@@ -1375,6 +1379,8 @@ class TestImap(TransactionCase):
             'name': 'Spam Health User',
             'login': 'spam-health@vertel.se',
             'password': 'x',
+            'company_id': self.env.company.id,
+            'company_ids': [(6, 0, [self.env.company.id])],
         })
         user.imap_password = user._encrypt_imap_pw('x')
         user.imap_poll_enabled = True

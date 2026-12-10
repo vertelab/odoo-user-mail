@@ -42,12 +42,16 @@ class TestOwnSettingsAccess(TransactionCase):
                 cls.env.ref('base.group_user').id,
                 cls.group.id,
             ])],
+            'company_id': cls.env.company.id,
+            'company_ids': [(6, 0, [cls.env.company.id])],
         })
         cls.outsider = Users.create({
             'name': 'Mail Outsider',
             'login': 'mail.outsider@example.com',
             'email': 'mail.outsider@example.com',
             'groups_id': [(6, 0, [cls.env.ref('base.group_user').id])],
+            'company_id': cls.env.company.id,
+            'company_ids': [(6, 0, [cls.env.company.id])],
         })
 
     # ── 4.1 ────────────────────────────────────────────────────────────
