@@ -320,7 +320,10 @@ class TestUserMailAiIntelligence(TransactionCase):
         # Knappens kärna ska bara röra env.user:s mail.
         from email.message import EmailMessage
         other = self.env['res.users'].create({
-            'name': 'Other', 'login': 'other-mem@example.com'})
+            'name': 'Other', 'login': 'other-mem@example.com',
+            'company_id': self.env.company.id,
+            'company_ids': [(6, 0, [self.env.company.id])],
+        })
         mine = self._ingest(message_id='<mem-mine@example.com>')
         msg = EmailMessage()
         msg['Message-ID'] = '<mem-theirs@example.com>'

@@ -4,3 +4,4 @@ from . import test_intelligence
 from . import test_rules_objects
 from . import test_okf_mail
 from . import test_okf_mail_temporal
+from . import test_pfile_sync

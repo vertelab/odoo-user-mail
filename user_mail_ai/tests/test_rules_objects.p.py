@@ -132,7 +132,10 @@ class TestRulesObjects(TransactionCase):
 
     def test_create_activity_owner_is_mail_owner(self):
         other = self.env['res.users'].create({
-            'name': 'Other', 'login': 'other-rules@example.com'})
+            'name': 'Other', 'login': 'other-rules@example.com',
+            'company_id': self.env.company.id,
+            'company_ids': [(6, 0, [self.env.company.id])],
+        })
         rec = self._ingest()
         # Kör i annan användares kontext — ägaren ska ändå vara mailägaren
         rec_as_other = self.Mail.with_user(other).sudo().browse(rec.id)
