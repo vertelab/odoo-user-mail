@@ -121,6 +121,31 @@ tyst försämra sökningen.
 är ett legitimt svar — att falla tillbaka där hade kringgått filtret och
 visat ofiltrerade mail.
 
+### Detaljvyn visar samma flaggor som listan
+
+`action_fetch_mail` hämtar `(RFC822 FLAGS)` och returnerar nu **samma
+flaggfält som listans rader**: `flags` (lista av våra flaggtyper) och
+`flagged` (boolean). Tidigare läste den bara `\Seen`; detaljvyns
+etikettmeny läser `props.message.flags`, så inga etiketter syntes som
+aktiva och `flagged` gick inte att läsa av.
+
+Stjärnknappen i meddelandevyn är borttagen — etikettmenyn täcker alla sex
+etiketter, även `flagged`. Listans radstjärna finns kvar.
+
+**`_read_flags` tar emot hela FETCH-svaret.** Anropet skickar
+`b'42 (UID 42 FLAGS (\Seen \Flagged Work) RFC822 {1234}'`; att iterera
+över bytes ger heltal (och över str ger tecken), så funktionen returnerade
+alltid `[]`. Nu plockas `FLAGS (...)`-listan ut med regex först; får den en
+riktig lista fungerar den som förut.
+
+### Flaggbytet rensar detaljposten
+
+Detaljsvaret cachas under `'{user}:{folder}:{uid}'`, medan
+`_invalidate_folder_cache` bara rensar `page:`-prefixet. Ett flaggbyte
+visade därför den gamla statusen i detaljvyn i upp till 900 s.
+`_invalidate_mail_cache(user_id, folder, uids)` tar bort just de posterna och
+anropas från `action_set_flag` utöver `_invalidate_folder_cache`.
+
 ### Ett öppnat mail laddar inte om listan
 
 Att öppna ett mail markerar det läst på servern. Listan laddas därför inte

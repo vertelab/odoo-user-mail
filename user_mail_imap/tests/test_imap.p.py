@@ -32,6 +32,8 @@ class TestImap(TransactionCase):
             'name': 'Test User',
             'login': 'test@example.com',
             'password': 'createpass',
+            'company_id': self.env.company.id,
+            'company_ids': [(6, 0, [self.env.company.id])],
         })
         self.assertTrue(user.imap_password, "imap_password should be set on create")
         decrypted = user._decrypt_imap_pw()
@@ -1054,6 +1056,8 @@ class TestImap(TransactionCase):
             'name': 'Poll Health User',
             'login': 'poll-health@vertel.se',
             'password': 'x',
+            'company_id': self.env.company.id,
+            'company_ids': [(6, 0, [self.env.company.id])],
         })
         user.imap_password = user._encrypt_imap_pw('x')
         self.env.flush_all()
@@ -1405,6 +1409,8 @@ class TestImap(TransactionCase):
             'name': 'Spam Health User',
             'login': 'spam-health@vertel.se',
             'password': 'x',
+            'company_id': self.env.company.id,
+            'company_ids': [(6, 0, [self.env.company.id])],
         })
         user.imap_password = user._encrypt_imap_pw('x')
         user.imap_poll_enabled = True
@@ -1781,3 +1787,144 @@ class TestImap(TransactionCase):
                 ImapServer._FLAG_WRITE[kind], sieve_flag,
                 'flaggtyp %r: sieve sätter %r, klienten %r'
                 % (kind, sieve_flag, ImapServer._FLAG_WRITE[kind]))
+
+    # ── Detaljsvaret: flaggor + cache-invalidering ───────────────────
+    #
+    # `action_fetch_mail` hämtade `(RFC822 FLAGS)` och läste `\Seen`, men
+    # resultat-dicten saknade `flags` och `flagged`. Detaljvyns etikettmeny
+    # läser `props.message.flags`, så inga etiketter syntes som aktiva och
+    # `flagged` gick inte att läsa av. Dessutom invalidrerade `action_set_flag`
+    # bara `page:`-prefixet — detaljposten (`'{user}:{folder}:{uid}'`) låg
+    # kvar upp till TTL (900 s) med den gamla flaggstatusen.
+
+    def _fake_detail_conn(self, uid, flags, body=None):
+        """IMAP-dubbel för action_fetch_mail (RFC822 FLAGS)."""
+        from unittest.mock import MagicMock
+        fake = MagicMock()
+        fake.select.return_value = ('OK', [b'1'])
+        fake.login.return_value = ('OK', [b'logged in'])
+        payload = body if body is not None else self._body_bytes(
+            '<detail%d@example.com>' % uid)
+
+        def _uid(cmd, *args):
+            if cmd == 'FETCH':
+                head = ('%d (UID %d FLAGS (%s) RFC822 {1}'
+                        % (uid, uid, flags)).encode()
+                return ('OK', [(head, payload)])
+            return ('OK', [b''])
+        fake.uid.side_effect = _uid
+        return fake
+
+    def _detail_user(self):
+        self.user.imap_password = self.user._encrypt_imap_pw('x')
+        self.user.postfix_mail = 'detail-test@vertel.se'
+        return self.user
+
+    def test_fetch_mail_returns_flags_and_flagged(self):
+        r"""Detaljsvaret bär `flags` och `flagged` ur FETCH-svaret."""
+        from unittest.mock import patch
+        self._clear_page_cache()
+        fake = self._fake_detail_conn(42, r'\Seen \Flagged Work')
+
+        with patch('imaplib.IMAP4_SSL', return_value=fake):
+            res = self.env['user.mail.imap'].with_user(
+                self._detail_user()).action_fetch_mail('INBOX', 42)
+
+        self.assertIsNotNone(res, 'detaljsvaret ska finnas')
+        self.assertEqual(res['uid'], 42)
+        self.assertTrue(res['seen'])
+        self.assertTrue(res['flagged'], r'\Flagged ska ge flagged=True')
+        self.assertIn('flagged', res['flags'])
+        self.assertIn('work', res['flags'])
+        self.assertNotIn('important', res['flags'])
+
+    def test_fetch_mail_without_flags_gives_empty_list(self):
+        """Utan flaggor: `flags: []` och `flagged: False` — inte saknade nycklar."""
+        from unittest.mock import patch
+        self._clear_page_cache()
+        fake = self._fake_detail_conn(43, '')
+
+        with patch('imaplib.IMAP4_SSL', return_value=fake):
+            res = self.env['user.mail.imap'].with_user(
+                self._detail_user()).action_fetch_mail('INBOX', 43)
+
+        self.assertIn('flags', res, 'nyckeln ska finnas även när listan är tom')
+        self.assertEqual(res['flags'], [])
+        self.assertIn('flagged', res)
+        self.assertFalse(res['flagged'])
+
+    def test_flag_change_invalidates_detail_cache(self):
+        """Flaggbytet ska rensa detaljposten — inte bara sid-cachen."""
+        from unittest.mock import patch
+        from odoo.addons.user_mail_imap.models.imap_server import _mail_cache
+        self._clear_page_cache()
+        user = self._detail_user()
+        fake = self._fake_detail_conn(44, r'\Seen')
+
+        with patch('imaplib.IMAP4_SSL', return_value=fake):
+            self.env['user.mail.imap'].with_user(user).action_fetch_mail(
+                'INBOX', 44)
+            detail_key = '%d:%s:%s' % (user.id, 'INBOX', 44)
+            self.assertIn(detail_key, _mail_cache,
+                          'detaljsvaret ska vara cachat')
+            self.env['user.mail.imap'].with_user(user).action_set_flag(
+                'INBOX', [44], 'flagged', True)
+
+        self.assertNotIn(detail_key, _mail_cache,
+                         'flaggbytet ska ha rensat detaljposten')
+
+    def test_flag_change_still_invalidates_page_cache(self):
+        """Det befintliga beteendet: `page:`-posterna rensas också."""
+        from unittest.mock import patch
+        from odoo.addons.user_mail_imap.models.imap_server import _mail_cache
+        self._clear_page_cache()
+        user = self._list_user()
+        fake = self._fake_list_conn([1, 2, 3])
+
+        with patch('imaplib.IMAP4_SSL', return_value=fake):
+            self.env['user.mail.imap'].with_user(user).action_fetch_mails(
+                'INBOX')
+            self.assertTrue([k for k in _mail_cache
+                             if k.startswith('page:')])
+            self.env['user.mail.imap'].with_user(user).action_set_flag(
+                'INBOX', [1], 'seen', True)
+
+        self.assertFalse(
+            [k for k in _mail_cache if k.startswith('page:')],
+            'flaggbytet ska fortfarande rensa sid-cachen')
+
+    def test_read_flags_accepts_whole_fetch_response(self):
+        r"""`_read_flags` ska tåla hela FETCH-svaret, inte bara flagglistan.
+
+        `action_fetch_mails` skickar meta-strängen `b'42 (UID 42 FLAGS
+        (\\Seen \\Flagged Work) BODY[HEADER] {123}'`. Att iterera över bytes
+        ger heltal, så funktionen returnerade alltid `[]` — etikettmenyn
+        visade aldrig en aktiv etikett.
+        """
+        from odoo.addons.user_mail_imap.models.imap_server import _read_flags
+        meta = b'42 (UID 42 FLAGS (\\Seen \\Flagged Work) RFC822 {1234}'
+        self.assertEqual(sorted(_read_flags(meta)), ['flagged', 'work'])
+        # En tom flagglista i svaret ger tom lista — inte krasch.
+        self.assertEqual(
+            _read_flags(b'42 (UID 42 FLAGS () RFC822 {1234}'), [])
+        # En riktig lista fungerar som förut.
+        self.assertEqual(sorted(_read_flags([b'\\Flagged', b'Work'])),
+                         ['flagged', 'work'])
+        self.assertEqual(_read_flags(None), [])
+
+    def test_invalidate_mail_cache_targets_only_given_uids(self):
+        """Hjälparen tar bort de angivna posterna — inte hela cachen."""
+        from odoo.addons.user_mail_imap.models.imap_server import (
+            _invalidate_mail_cache, _mail_cache)
+        _mail_cache.clear()
+        uid = self.env.user.id
+        _mail_cache['%d:INBOX:7' % uid] = (0.0, {'uid': 7})
+        _mail_cache['%d:INBOX:8' % uid] = (0.0, {'uid': 8})
+        _mail_cache['%d:Archive:7' % uid] = (0.0, {'uid': 7})
+
+        _invalidate_mail_cache(uid, 'INBOX', [7])
+
+        self.assertNotIn('%d:INBOX:7' % uid, _mail_cache)
+        self.assertIn('%d:INBOX:8' % uid, _mail_cache)
+        self.assertIn('%d:Archive:7' % uid, _mail_cache)
+        _mail_cache.clear()

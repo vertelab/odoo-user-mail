@@ -69,21 +69,12 @@
                                 <i class="fa fa-trash-o"/>
                             </button>
                             <!--
-                                Stjärnmärkning hör också till verktygsraden —
-                                samma stjärna som i listan, så man kan
-                                stjärnmärka utan att gå tillbaka.
-                            -->
-                            <button class="btn btn-sm"
-                                t-att-class="props.message.flagged ? 'btn-warning' : 'btn-outline-secondary'"
-                                t-on-click="() => props.onToggleFlag(props.message, !props.message.flagged)"
-                                t-att-title="props.message.flagged ? 'Ta bort stjärnmärkning' : 'Stjärnmärk'">
-                                <i class="fa" t-att-class="props.message.flagged ? 'fa-star' : 'fa-star-o'"/>
-                            </button>
-                            <!--
                                 Etikettmeny: samma sex flaggor som i listans
                                 filter, men här sätter man dem på DET HÄR
-                                mailet. Ligger intill stjärnan eftersom båda
-                                är "märk det här mailet"-åtgärder.
+                                mailet. Stjärnan som fanns bredvid togs bort:
+                                etikettmenyn täcker alla sex etiketter, även
+                                `flagged`, så stjärnan var en dubblett (och
+                                krävde att `flagged` bars separat av svaret).
 
                                 Listan importeras från js/mail_flags.esm.js
                                 — kopierades den här skulle en etikett kunna

@@ -40,6 +40,10 @@ def _uid_batches(uids, size=UID_BATCH_SIZE):
 # viktig-flaggan, och ett viktigt mail såg besvarat ut. `\answered` läses
 # fortfarande som `important` under övergången (befintliga mail bär den
 # flaggan), men nyckelordet `Important` prioriteras när båda finns.
+# FETCH-svarets flagglista: '42 (UID 7 FLAGS (\\Seen \\Flagged Work) …)'
+_FLAGS_LIST_RE = re.compile(r'FLAGS\s*\(([^)]*)\)', re.IGNORECASE)
+
+
 _FLAG_READ = {
     '\\flagged': 'flagged',
     'important': 'important',
@@ -65,6 +69,17 @@ def _read_flags(flags):
     både nyckelordet ``Important`` och ``\\Answered`` är resultatet
     detsamma — `important` läggs bara i listan en gång.
     """
+    if isinstance(flags, (str, bytes)):
+        # Anroparen skickar ofta hela FETCH-svaret: b'42 (UID 42 FLAGS
+        # (\\Seen \\Flagged Work) RFC822 {1234}'. Att iterera över bytes ger
+        # heltal och över str ger tecken — ingen av dem är en flagga, så
+        # funktionen returnerade alltid []. Plocka ut FLAGS (...)-listan
+        # först; finns ingen sådan, behandla texten som en flagglista.
+        text = (flags.decode('utf-8', 'ignore')
+                if isinstance(flags, bytes) else flags)
+        m = _FLAGS_LIST_RE.search(text)
+        flags = m.group(1).split() if m else text.split()
+
     out = []
     for f in flags or []:
         if isinstance(f, bytes):
@@ -376,6 +391,19 @@ def _invalidate_folder_cache(user_id, folder):
     prefix = 'page:%d:%s:' % (user_id, folder)
     for key in [k for k in _mail_cache if k.startswith(prefix)]:
         _mail_cache.pop(key, None)
+
+
+def _invalidate_mail_cache(user_id, folder, uids):
+    """Ta bort cachade detaljposter för en användares mapp och uid:n.
+
+    `action_fetch_mail` cachar detaljsvaret under `'{user}:{folder}:{uid}'` —
+    en nyckel som `_invalidate_folder_cache` INTE rensar (den matchar bara
+    `page:`-prefixet). Utan den här rensningen visade detaljvyn en flaggstatus
+    som servern redan ändrat, i upp till `_MAIL_CACHE_TTL` (900 s) — t.ex. när
+    användaren satte en flagga och öppnade mailet direkt.
+    """
+    for uid in uids or []:
+        _mail_cache.pop('%d:%s:%s' % (user_id, folder, uid), None)
 
 
 def _prepare_body_html(html):
@@ -1434,6 +1462,11 @@ class ImapServer(models.AbstractModel):
             result = {
                 'uid': int(uid),
                 'seen': b'\\Seen' in flags,
+                # Samma flaggfält som listvyns rader (imap_server.py:641,
+                # 1263, 1382). Utan dem visade detaljvyns etikettmeny inga
+                # aktiva flaggor och stjärnan gick inte att läsa av.
+                'flagged': b'\\Flagged' in flags,
+                'flags': _read_flags(flags),
                 'from_': str(msg.get('From', '')),
                 'to_': str(msg.get('To', '')),
                 'cc_': str(msg.get('Cc', '')),
@@ -1575,8 +1608,11 @@ class ImapServer(models.AbstractModel):
                 conn.uid('STORE', uid_list, cmd, imap_flag)
         finally:
             _safe_logout(conn)
-        # Flaggbytet ska synas i listvyn direkt, inte efter TTL.
+        # Flaggbytet ska synas i listvyn direkt, inte efter TTL. Detaljposten
+        # har en annan nyckel och måste rensas för sig — annars visar
+        # detaljvyn den gamla flaggstatusen tills TTL löper ut.
         _invalidate_folder_cache(self.env.user.id, folder)
+        _invalidate_mail_cache(self.env.user.id, folder, uids)
 
     # ══════════════════════════════════════════════════════════════
     # Polling (cron, per-user) — mail-infrastruktur, ingen AI

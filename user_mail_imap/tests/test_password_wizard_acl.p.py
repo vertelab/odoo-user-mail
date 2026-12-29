@@ -31,6 +31,8 @@ class TestPasswordWizardAcl(TransactionCase):
             'groups_id': [(6, 0, [cls.env.ref('base.group_user').id,
                                   cls.group.id])],
             # #endif
+            'company_id': cls.env.company.id,
+            'company_ids': [(6, 0, [cls.env.company.id])],
         })
         cls.outsider = Users.create({
             'name': 'Wizard Outsider',
@@ -41,6 +43,8 @@ class TestPasswordWizardAcl(TransactionCase):
             # #else
             'groups_id': [(6, 0, [cls.env.ref('base.group_user').id])],
             # #endif
+            'company_id': cls.env.company.id,
+            'company_ids': [(6, 0, [cls.env.company.id])],
         })
         # #if VERSION >= "20.0"
         for _u, _groups in (
