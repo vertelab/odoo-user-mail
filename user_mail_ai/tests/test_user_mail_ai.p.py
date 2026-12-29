@@ -31,8 +31,14 @@ def make_raw_email(message_id='<ai-test-1@example.com>', subject='Test',
         # `add_attachment` med `str` + `maintype` går till
         # set_text_content(), som inte tar maintype (Python 3.12).
         # Råbytes tar den generiska grenen och ger samma MIME-typ.
+        #
+        # TEKENUPP-SÄTTNINGEN MÅSTE ANGES: en text/calendar-del utan
+        # `charset` läses som ASCII, och `part.get_content()` gör då
+        # `Teams-möte` till `Teams-m\ufffd\ufffdte` — testet såg rätt ut
+        # men jämförde en trasig sträng.
         msg.add_attachment(ics.encode('utf-8'), filename='invite.ics',
-                           maintype='text', subtype='calendar')
+                           maintype='text', subtype='calendar',
+                           params={'charset': 'utf-8'})
     return msg.as_bytes()
 
 
@@ -81,6 +87,13 @@ class TestUserMailAi(TransactionCase):
         self.assertEqual(r1.id, r2.id)
 
     def test_lifecycle(self):
+        # Fixturen är daterad 2026-08-05. Åldersgrinden
+        # (`user_mail_ai.dispatch_max_age_days`, default 14) ser den som
+        # för gammal att ÅTGÄRDA och skickar den rakt till 'processed' —
+        # då kan omklassificeringen aldrig landa i 'new'. Grinden prövas
+        # i sitt eget test; här stänger vi av den så livscykeln prövas.
+        self.env['ir.config_parameter'].sudo().set_param(
+            'user_mail_ai.dispatch_max_age_days', 'none')
         rec = self._ingest_raw(make_raw_email())
         rec.action_mark_processed()
         self.assertEqual(rec.status, 'processed')
@@ -148,6 +161,10 @@ class TestUserMailAi(TransactionCase):
 
     def test_teams_handler_creates_event(self):
         rec = self._ingest_raw(make_raw_email(with_ics=True))
+        # Handlern vaktar på `teams_invite`, som sätts av `_classify()`.
+        # I pipelinen är flaggan alltid satt när handlern körs; här anropas
+        # handlern direkt och vi sätter den som klassificeraren skulle.
+        rec.write({'teams_invite': True})
         rec._handle_teams_invite()
         self.assertTrue(rec.calendar_event_id)
         event = rec.calendar_event_id
@@ -160,6 +177,7 @@ class TestUserMailAi(TransactionCase):
 
     def test_teams_handler_no_duplicate(self):
         rec = self._ingest_raw(make_raw_email(with_ics=True))
+        rec.write({'teams_invite': True})
         event1 = rec._handle_teams_invite()
         event2 = rec._handle_teams_invite()
         self.assertEqual(event1.id, event2.id)
