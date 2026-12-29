@@ -28,7 +28,10 @@ def make_raw_email(message_id='<ai-test-1@example.com>', subject='Test',
             'DESCRIPTION:https://teams.microsoft.com/l/meetup-join/abc\r\n'
             'END:VEVENT\r\nEND:VCALENDAR\r\n'
         )
-        msg.add_attachment(ics, filename='invite.ics',
+        # `add_attachment` med `str` + `maintype` går till
+        # set_text_content(), som inte tar maintype (Python 3.12).
+        # Råbytes tar den generiska grenen och ger samma MIME-typ.
+        msg.add_attachment(ics.encode('utf-8'), filename='invite.ics',
                            maintype='text', subtype='calendar')
     return msg.as_bytes()
 
@@ -55,7 +58,10 @@ class TestUserMailAi(TransactionCase):
     # ── Modell & livscykel ──────────────────────────────────────────
 
     def test_model_exists(self):
-        self.assertTrue(self.Mail)
+        # RÄTTAT 2026-11-11: `assertTrue(self.Mail)` prövar ett EMPTY
+        # recordset — det är alltid falsy i Odoo, så testet kunde aldrig
+        # passera. Vi prövar att modellen är laddad och bär fälten.
+        self.assertIn('user_mail_ai.mail', self.env)
         self.assertIn('reply_suggested', self.Mail._fields)
         self.assertIn('object_link_candidate', self.Mail._fields)
 

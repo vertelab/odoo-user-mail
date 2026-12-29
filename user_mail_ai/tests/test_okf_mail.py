@@ -72,19 +72,32 @@ class TestOkfMail(TransactionCase):
         saved = list(_OKF_EXTRA_INDEXABLE)
         try:
             mixin._okf_register_indexable('user_mail_ai.mail')
+            mixin._okf_register_indexable('mail.message')
             self.assertIn('user_mail_ai.mail',
                           mixin._okf_indexable_models())
         finally:
             _OKF_EXTRA_INDEXABLE[:] = saved
 
-    def test_mail_message_not_registered(self):
-        """`mail.message` ska INTE längre indexeras (D2, 2026-10-21).
+    def test_mail_message_registered(self):
+        """`mail.message` indexeras IGEN (okf-object-mail-index D1).
 
-        Modellen stod för 77,5 % av dirty-kön utan att någon läste
-        koncepten — sökfältet slår mot `user_mail_ai.mail`.
+        Avregistreringen 2026-10-21 (`fix-mail-search-no-hits` D2) gällde
+        HELA tabellen — 77,5 % av kön var chatter-brus. Nu är kön skyddad
+        på annat sätt: `_okf_dirty_fields()` är tom (mixinens `create()`
+        flaggar ingenting) och flaggan sätts bara av `_is_indexable()`.
+
+        Registreringen prövas genom att köra VÅR hook — inte genom att
+        läsa den globala listan, som andra tester muterar in-place.
         """
-        models = self._indexable_models()
-        self.assertNotIn('mail.message', models)
+        from odoo.addons.ai_agent_core.models.ai_okf_mixin import (
+            _OKF_EXTRA_INDEXABLE)
+        saved = list(_OKF_EXTRA_INDEXABLE)
+        try:
+            _OKF_EXTRA_INDEXABLE[:] = []
+            self.env['mail.message']._register_hook()
+            self.assertIn('mail.message', self._indexable_models())
+        finally:
+            _OKF_EXTRA_INDEXABLE[:] = saved
 
     def test_registration_idempotent(self):
         """Ett andra anrop ger ingen dubblett.
@@ -298,15 +311,14 @@ class TestOkfMail(TransactionCase):
         self.assertFalse(msg.okf_dirty)
         msg.write({'subject': 'Nytt ämne', 'body': '<p>Nytt</p>'})
         self.assertFalse(msg.okf_dirty,
-                         'mail.message ska inte längre hamna i dirty-kön')
+                         'write() ska inte återindexera ett immutabelt mail')
 
-    def test_mail_message_create_stays_clean(self):
-        """Ett nytt mail ska inte hamna i kön.
+    def test_mail_message_create_queues_only_correspondence(self):
+        """Ett nytt AFFÄRSMAIL köas — en notis gör det inte.
 
-        `okf_dirty` har `default=True` på mixinen och mixinens `create()`
-        sätter flaggan utan att konsultera `_okf_dirty_fields()` — bara
-        `write()` gör det. Utan överriden i `mail_message.create()` fylldes
-        kön på igen med varje nytt mail trots avregistreringen.
+        RÄTTAT 2026-11-11 (okf-object-mail-index D1/D2): modellen indexeras
+        igen, men kön skyddas av att flaggan sätts selektivt i
+        `_maybe_ingest()` — aldrig av mixinens `create()`.
         """
         msg = self.env['mail.message'].create({
             'message_type': 'email',
@@ -315,8 +327,19 @@ class TestOkfMail(TransactionCase):
             'model': 'res.partner',
             'res_id': self.env.user.partner_id.id,
         })
-        self.assertFalse(msg.okf_dirty,
-                         'ett nytt mail ska inte flaggas för indexering')
+        self.assertTrue(msg.okf_dirty,
+                        'affärskorrespondens ska köas för indexering')
+
+        note = self.env['mail.message'].create({
+            'message_type': 'notification',
+            'subtype_id': self.env.ref('mail.mt_note').id,
+            'subject': 'Note added',
+            'body': '<p>Note</p>',
+            'model': 'res.partner',
+            'res_id': self.env.user.partner_id.id,
+        })
+        self.assertFalse(note.okf_dirty,
+                         'en tracking-notis får aldrig köas')
 
     def test_write_outside_dirty_fields_keeps_clean(self):
         rec = self._ingest(message_id='<okf-dirty-2@example.com>')

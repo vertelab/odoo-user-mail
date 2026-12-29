@@ -49,6 +49,8 @@ class TestOwnSettingsAccess(TransactionCase):
                 cls.group.id,
             ])],
             # #endif
+            'company_id': cls.env.company.id,
+            'company_ids': [(6, 0, [cls.env.company.id])],
         })
         cls.outsider = Users.create({
             'name': 'Mail Outsider',
@@ -59,6 +61,8 @@ class TestOwnSettingsAccess(TransactionCase):
             # #else
             'groups_id': [(6, 0, [cls.env.ref('base.group_user').id])],
             # #endif
+            'company_id': cls.env.company.id,
+            'company_ids': [(6, 0, [cls.env.company.id])],
         })
         # #if VERSION >= "20.0"
         # Odoo 20: group_ids sätts inte vid create() — lägg grupperna med

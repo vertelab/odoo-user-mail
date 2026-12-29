@@ -8,3 +8,6 @@ user_password_tmp/static/description/index.html
 user_scim/static/description/index.html
 user_scim_admin/static/description/index.html
 user_scim_matrix/static/description/index.html
+user_mail_ai/migrations/18.0.1.16.0/post-migrate.py
+user_mail_ai/tests/test_object_memory.py
+user_mail_ai/tests/test_pfile_sync.py
