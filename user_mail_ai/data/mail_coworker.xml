@@ -71,6 +71,7 @@
                 ref('ai_agent_core.tool_odoo_write'),
                 ref('ai_agent_core.tool_odoo_call_method'),
                 ref('ai_agent_core.tool_okf_search'),
+                ref('ai_agent_core.tool_okf_query'),
                 ref('ai_agent_core.tool_graph_query'),
             ])]"/>
         </record>
