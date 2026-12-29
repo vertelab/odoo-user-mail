@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!--
+        Bindningen av mail-verktygen till agenten och coworkern.
+
+        Ligger i en EGEN fil efter mail_coworker.xml och UTAN noupdate: den
+        förra är noupdate="1", så en redan installerad databas får aldrig de
+        nya tool_ids:en via den. En <function> körs vid varje -u och lägger
+        bara till det som saknas (idempotent).
+    -->
+    <function model="user_mail_ai.mail.tools" name="_ensure_mail_tools_bound"/>
+</odoo>

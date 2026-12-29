@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <!--
+        AI-knappen i listhuvudet, omedelbart efter "Regel".
+
+        Två saker är värda att veta om xpath-uttrycket:
+        1. Knappen känns igen på sin t-on-click mot `props.openRuleDialog`,
+           inte på sin position — men den är den ENDA knappen i huvudet som
+           anropar den metoden, så uttrycket är entydigt.
+        2. `position="after"` lägger den nya knappen direkt efter träffen.
+
+        Inaktiv när listan är tom: utan rader finns inget urval att köra på,
+        och ÖPPNA en dialog som ändå inte kan skicka något vore ett svar
+        utan innehåll.
+    -->
+    <t t-name="user_mail_ai.MailListAiButton"
+       t-inherit="user_mail_imap.MailList" t-inherit-mode="extension" owl="1">
+        <xpath expr="//button[@t-on-click='() =&gt; props.openRuleDialog(props.selectedMessage)']"
+               position="after">
+            <button class="btn btn-sm btn-outline-secondary"
+                t-att-disabled="!(props.messages or []).length"
+                t-att-title="(props.messages or []).length
+                    ? 'Låt AI arbeta på de ' + Math.min((props.messages or []).length, 80) + ' synliga mailen'
+                    : 'Inga mail i vyn'"
+                t-on-click="() => this.openAiPrompt()">
+                <i class="fa fa-magic me-1"/>AI
+            </button>
+        </xpath>
+    </t>
+
+    <!--
+        AI-knappen i meddelandevyns verktygsrad, efter "Regel".
+        Urvalet är alltid exakt det öppna mailet.
+    -->
+    <t t-name="user_mail_ai.MailDetailAiButton"
+       t-inherit="user_mail_imap.MailDetail" t-inherit-mode="extension" owl="1">
+        <xpath expr="//button[@t-on-click='() =&gt; props.openRuleDialog(props.message)']"
+               position="after">
+            <button class="btn btn-sm btn-outline-secondary"
+                t-att-disabled="!props.message"
+                title="Låt AI arbeta på det här mailet"
+                t-on-click="() => this.openAiPrompt()">
+                <i class="fa fa-magic me-1"/>AI
+            </button>
+        </xpath>
+    </t>
+</templates>

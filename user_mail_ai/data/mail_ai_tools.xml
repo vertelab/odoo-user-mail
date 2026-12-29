@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!--
+        Verktygsytan för mail-AI:n (mail-ai-prompt D4).
+
+        Egna ai.tool-poster och inte `odoo_call_method`: PermissionEngine
+        stoppar odoo_call_method/odoo_unlink HÅRT — de nekas i AUTO oavsett
+        registrering, och prompt-dialogen kör med signerad AUTO (prompten
+        är mandatet). risk_level är därför `read_only` eller `write` —
+        aldrig `destructive` (→ EXTERNAL, nekas i AUTO).
+    -->
+
+    <record id="tool_mail_read_body" model="ai.tool">
+        <field name="name">mail_read_body</field>
+        <field name="description"><![CDATA[
+purpose: read one mail: subject, sender, date and the body as plain text
+when: to see what a mail says before deciding what to do with it
+when not: to list a folder (use the mail list in the client); to search (use the search field)
+example: {"folder": "INBOX", "uid": 42}
+output: JSON with subject, from, to, date, flags and the body text
+guardrail: read-only, the body is the user's own mail
+]]></field>
+        <field name="parameters">{"type": "object", "properties": {"folder": {"type": "string", "description": "IMAP folder, e.g. INBOX"}, "uid": {"type": "integer", "description": "The mail's IMAP UID"}}, "required": ["folder", "uid"]}</field>
+        <field name="risk_level">read_only</field>
+        <field name="code"><![CDATA[
+async def execute(folder, uid):
+    return env['user_mail_ai.mail.tools'].mail_read_body(folder, uid)
+]]></field>
+    </record>
+
+    <record id="tool_mail_set_flag" model="ai.tool">
+        <field name="name">mail_set_flag</field>
+        <field name="description"><![CDATA[
+purpose: set or remove one label on a mail (flagged/important/spam/todo/personal/work)
+when: to mark a mail for later, as spam, as work, etc.
+when not: to move the mail (use mail_move); to read it (use mail_read_body)
+example: {"folder": "INBOX", "uid": 42, "flag": "flagged", "value": true}
+output: JSON confirming the flag was set on the server
+guardrail: write to the user's own mailbox; the label list is fixed
+]]></field>
+        <field name="parameters">{"type": "object", "properties": {"folder": {"type": "string"}, "uid": {"type": "integer"}, "flag": {"type": "string", "enum": ["flagged", "important", "spam", "todo", "personal", "work"]}, "value": {"type": "boolean", "default": true}}, "required": ["folder", "uid", "flag"]}</field>
+        <field name="risk_level">write</field>
+        <field name="code"><![CDATA[
+async def execute(folder, uid, flag, value=True):
+    return env['user_mail_ai.mail.tools'].mail_set_flag(folder, uid, flag, value)
+]]></field>
+    </record>
+
+    <record id="tool_mail_move" model="ai.tool">
+        <field name="name">mail_move</field>
+        <field name="description"><![CDATA[
+purpose: move a mail from one folder to another
+when: to file a mail in Archive, a project folder, or out of INBOX
+when not: to label it (use mail_set_flag); to delete it permanently — there is no delete tool
+example: {"folder": "INBOX", "uid": 42, "to_folder": "Archive"}
+output: JSON confirming the move; both folders' cached pages are cleared
+guardrail: write to the user's own mailbox; the target folder must exist
+]]></field>
+        <field name="parameters">{"type": "object", "properties": {"folder": {"type": "string", "description": "Current folder"}, "uid": {"type": "integer"}, "to_folder": {"type": "string", "description": "Destination folder (must exist)"}}, "required": ["folder", "uid", "to_folder"]}</field>
+        <field name="risk_level">write</field>
+        <field name="code"><![CDATA[
+async def execute(folder, uid, to_folder):
+    return env['user_mail_ai.mail.tools'].mail_move(folder, uid, to_folder)
+]]></field>
+    </record>
+
+    <record id="tool_mail_reply" model="ai.tool">
+        <field name="name">mail_reply</field>
+        <field name="description"><![CDATA[
+purpose: reply to a mail in its thread — as a draft (default) or sent
+when: the user asked to answer a mail
+when not: to write a brand new mail (use mail_send)
+example: {"folder": "INBOX", "uid": 42, "body": "Tisdag 10 funkar.", "send": false}
+output: JSON with the recipient and subject, and the draft id when send=false
+guardrail: send=false is the default — a draft the user reviews before sending. send=true sends immediately and cannot be undone.
+]]></field>
+        <field name="parameters">{"type": "object", "properties": {"folder": {"type": "string"}, "uid": {"type": "integer"}, "body": {"type": "string", "description": "The reply text (plain text)"}, "send": {"type": "boolean", "default": false, "description": "false = save as draft, true = send now"}}, "required": ["folder", "uid", "body"]}</field>
+        <field name="risk_level">write</field>
+        <field name="code"><![CDATA[
+async def execute(folder, uid, body, send=False):
+    return env['user_mail_ai.mail.tools'].mail_reply(folder, uid, body, send)
+]]></field>
+    </record>
+
+    <record id="tool_mail_send" model="ai.tool">
+        <field name="name">mail_send</field>
+        <field name="description"><![CDATA[
+purpose: send a brand new mail
+when: the user explicitly asked to send a mail that is not a reply
+when not: to answer an existing mail (use mail_reply — it keeps the thread and defaults to a draft)
+example: {"to": "anna@example.com", "subject": "Mötet", "body": "Vi ses tisdag."}
+output: JSON confirming the mail was sent
+guardrail: sends immediately — only when the user's prompt says so
+]]></field>
+        <field name="parameters">{"type": "object", "properties": {"to": {"type": "string", "description": "Recipient email address"}, "subject": {"type": "string"}, "body": {"type": "string"}}, "required": ["to", "subject", "body"]}</field>
+        <field name="risk_level">write</field>
+        <field name="code"><![CDATA[
+async def execute(to, subject, body):
+    return env['user_mail_ai.mail.tools'].mail_send(to, subject, body)
+]]></field>
+    </record>
+
+    <record id="tool_calendar_find_slot" model="ai.tool">
+        <field name="name">calendar_find_slot</field>
+        <field name="description"><![CDATA[
+purpose: suggest free time slots in the user's calendar (Mon-Fri 08-17, local time)
+when: before booking a meeting, to find a time that does not collide
+when not: to book directly when the time is already given (use calendar_create_event)
+example: {"attendees": ["anna@example.com"], "duration_minutes": 60, "after": "2026-03-01 08:00"}
+output: JSON with up to ten free slots as "YYYY-MM-DD HH:MM"
+guardrail: read-only; only the user's own calendar is checked
+]]></field>
+        <field name="parameters">{"type": "object", "properties": {"attendees": {"type": "array", "items": {"type": "string"}, "description": "Email addresses to be invited (for the reply)"}, "duration_minutes": {"type": "integer", "default": 60}, "after": {"type": "string", "description": "Earliest start, 'YYYY-MM-DD HH:MM'"}, "days": {"type": "integer", "default": 7}}, "required": []}</field>
+        <field name="risk_level">read_only</field>
+        <field name="code"><![CDATA[
+async def execute(attendees=None, duration_minutes=60, after=None, days=7):
+    return env['user_mail_ai.mail.tools'].calendar_find_slot(
+        attendees, duration_minutes, after, days)
+]]></field>
+    </record>
+
+    <record id="tool_calendar_create_event" model="ai.tool">
+        <field name="name">calendar_create_event</field>
+        <field name="description"><![CDATA[
+purpose: create a calendar event and invite the attendees
+when: the user asked to book a meeting
+when not: to look for a time first (use calendar_find_slot)
+example: {"title": "Möte med Anna", "start": "2026-03-03 10:00", "stop": "2026-03-03 11:00", "attendees": ["anna@example.com"]}
+output: JSON with the event id, times and attendee addresses
+guardrail: an invitation is emailed automatically when start is in the future — pass no_mail_to_attendees=true for a silent booking
+]]></field>
+        <field name="parameters">{"type": "object", "properties": {"title": {"type": "string"}, "start": {"type": "string", "description": "'YYYY-MM-DD HH:MM'"}, "stop": {"type": "string"}, "attendees": {"type": "array", "items": {"type": "string"}}, "description": {"type": "string"}, "no_mail_to_attendees": {"type": "boolean", "default": false}}, "required": ["title", "start", "stop"]}</field>
+        <field name="risk_level">write</field>
+        <field name="code"><![CDATA[
+async def execute(title, start, stop, attendees=None, description='',
+                  no_mail_to_attendees=False):
+    return env['user_mail_ai.mail.tools'].calendar_create_event(
+        title, start, stop, attendees, description, no_mail_to_attendees)
+]]></field>
+    </record>
+
+</odoo>

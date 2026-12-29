@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="user_mail_ai.MailAiPromptDialog" owl="1">
+        <Dialog title="'AI på mail'" size="'md'">
+            <div class="p-3">
+                <!-- Vad dialogen gör och på vilket urval.
+                     Raden om att svaret skickas direkt är inte pynt: en AI
+                     som skickar mail och bokar möten måste säga det innan. -->
+                <p class="text-muted small mb-3" t-if="isSingle">
+                    Gäller det öppna mailet
+                    <strong t-if="props.subject" t-out="props.subject"/>
+                    <span t-if="!props.subject">(1 mail)</span>.
+                </p>
+                <p class="text-muted small mb-3" t-else="">
+                    Gäller de <strong t-out="mailCount"/> mailen i vyn
+                    (högst 80 — de som filtreras fram av flaggfilter,
+                    olästfilter och sökning).
+                </p>
+
+                <div class="alert alert-warning small mb-3" role="alert">
+                    Svaret skickas direkt. En kalenderbokning skickar
+                    inbjudan automatiskt. Ett svar på ett mail blir ett
+                    <strong>utkast</strong> om du inte ber om att skicka.
+                </div>
+
+                <div class="alert alert-danger" role="alert"
+                    t-if="state.error" t-out="state.error"/>
+
+                <!-- Första rundan: instruktionen. Fältet ligger kvar över
+                     hela kön — samma instruktion gäller varje mail. -->
+                <div class="mb-3" t-if="!state.rounds">
+                    <label class="form-label" for="ai-mail-prompt">
+                        Vad ska göras?
+                    </label>
+                    <textarea id="ai-mail-prompt" class="form-control"
+                        rows="3"
+                        t-model="state.prompt"
+                        placeholder="T.ex. 'svara att mötet blir av på tisdag 10 och boka in det i kalendern'"/>
+                </div>
+
+                <!-- Kön: ett mail i taget (design D5). -->
+                <div class="mb-3" t-if="mailCount &gt; 1">
+                    <div class="small text-muted">
+                        Mail <strong t-out="state.currentIndex + 1"/>
+                        av <strong t-out="mailCount"/>
+                        <span t-if="state.cancelled">— avbruten</span>
+                    </div>
+
+                    <!-- Utfallslistan: en rad per mail. -->
+                    <ul class="list-unstyled mt-2 mb-0"
+                        t-if="state.results.length">
+                        <li t-foreach="state.results" t-as="row"
+                            t-key="row.uid"
+                            class="border-top pt-2 mt-2 small">
+                            <div class="fw-bold">
+                                uid <t t-out="row.uid"/>
+                                <i class="fa fa-exclamation-triangle text-danger ms-1"
+                                   t-if="row.isError"/>
+                            </div>
+                            <div style="white-space: pre-wrap;"
+                                t-out="row.text"/>
+                        </li>
+                    </ul>
+                </div>
+
+                <!-- Svaret. Ligger kvar över rundorna så användaren ser vad
+                     AI:n sagt innan hen svarar. -->
+                <div class="mb-3" t-if="state.rounds">
+                    <label class="form-label">Svar</label>
+                    <div class="border rounded p-2 bg-light"
+                        style="white-space: pre-wrap;"
+                        t-out="state.reply"/>
+                </div>
+
+                <!-- Fritextsvaret — kontrollfrågor som "blir det bra med
+                     datum 2026-03-12?" besvaras här. Fältet visas varje
+                     runda: att gissa utifrån språket om svaret innehåller
+                     en fråga är en gissning, och en tom ruta kostar inget. -->
+                <div class="mb-3" t-if="state.rounds">
+                    <label class="form-label" for="ai-mail-answer">
+                        Ditt svar (om AI:n frågade något)
+                    </label>
+                    <textarea id="ai-mail-answer" class="form-control"
+                        rows="2"
+                        t-model="state.answer"
+                        placeholder="T.ex. 'ja, tisdag 10 funkar'"/>
+                </div>
+            </div>
+
+            <t t-set-slot="footer">
+                <button class="btn btn-secondary" t-on-click="props.close">
+                    Stäng
+                </button>
+                <!-- Avbryt: stoppar mellan mailen — resten av kön körs inte. -->
+                <button class="btn btn-outline-secondary"
+                    t-if="hasMore and mailCount &gt; 1 and !state.cancelled"
+                    t-on-click="cancel">
+                    Avbryt
+                </button>
+                <button class="btn btn-outline-primary"
+                    t-if="state.rounds and hasMore"
+                    t-on-click="next">
+                    Nästa mail
+                </button>
+                <button class="btn btn-primary" t-if="!state.rounds"
+                    t-on-click="onSend" t-att-disabled="!canSend">
+                    <i class="fa fa-spinner fa-spin me-1" t-if="state.running"/>
+                    Skicka
+                </button>
+                <button class="btn btn-primary" t-else=""
+                    t-on-click="onAnswer" t-att-disabled="!canAnswer">
+                    <i class="fa fa-spinner fa-spin me-1" t-if="state.running"/>
+                    Svara
+                </button>
+            </t>
+        </Dialog>
+    </t>
+</templates>

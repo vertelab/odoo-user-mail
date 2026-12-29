@@ -49,7 +49,11 @@
             <field name="status">active</field>
             <field name="orchestration_mode">single</field>
             <field name="heartbeat_enabled" eval="True"/>
-            <field name="auto_allowed_tools">["odoo_search", "odoo_create", "odoo_write", "describe_model", "odoo_call_method", "okf_search", "graph_query"]</field>
+            <!-- Mail-verktygen är medvetet med: prompt-dialogen kör med
+                 signerad AUTO (prompten är mandatet) och verktygen är
+                 risk_level=write, inte destructive — hard stop-listan
+                 (odoo_call_method/odoo_unlink) påverkas inte. -->
+            <field name="auto_allowed_tools">["odoo_search", "odoo_create", "odoo_write", "describe_model", "odoo_call_method", "okf_search", "graph_query", "mail_read_body", "mail_set_flag", "mail_move", "mail_reply", "mail_send", "calendar_find_slot", "calendar_create_event"]</field>
         </record>
 
         <record id="agent_mail_assistant" model="ai.agent">
@@ -72,6 +76,13 @@
                 ref('ai_agent_core.tool_odoo_call_method'),
                 ref('ai_agent_core.tool_okf_search'),
                 ref('ai_agent_core.tool_graph_query'),
+                ref('user_mail_ai.tool_mail_read_body'),
+                ref('user_mail_ai.tool_mail_set_flag'),
+                ref('user_mail_ai.tool_mail_move'),
+                ref('user_mail_ai.tool_mail_reply'),
+                ref('user_mail_ai.tool_mail_send'),
+                ref('user_mail_ai.tool_calendar_find_slot'),
+                ref('user_mail_ai.tool_calendar_create_event'),
             ])]"/>
         </record>
 

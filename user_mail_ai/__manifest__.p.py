@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 {
     'name': 'User Mail: AI Assistant',
-    'version': '1.11.1',
+    'version': '1.12.0',
     'summary': 'Personlig AI-mailhjälpreda — IMAP-triage, Odoo Mind (graf), Teams→kalender',
     'category': 'Productivity',
     'author': 'Vertel Sverige AB',
@@ -61,7 +61,9 @@ AI Assistant
         # #endif
         'security/rules.xml',
         'security/rules_ai.xml',
+        'data/mail_ai_tools.xml',
         'data/mail_coworker.xml',
+        'data/mail_ai_tools_bind.xml',
         'data/mail_artifact_types.xml',
         'data/mail_routing.xml',
         'data/mail_rules_defaults.xml',
@@ -73,6 +75,14 @@ AI Assistant
         'views/user_mail_ai_rule_views.xml',
         'views/res_users_mail_ai_views.xml',
     ],
+    'assets': {
+        'web.assets_backend': [
+            'user_mail_ai/static/src/components/mail_ai_prompt_dialog/mail_ai_prompt_dialog.esm.js',
+            'user_mail_ai/static/src/components/mail_ai_prompt_dialog/mail_ai_prompt_dialog.xml',
+            'user_mail_ai/static/src/js/mail_ai_prompt_patch.js',
+            'user_mail_ai/static/src/xml/mail_ai_buttons.xml',
+        ],
+    },
     'installable': True,
     'application': False,
     'auto_install': False,
